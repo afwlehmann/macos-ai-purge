@@ -56,6 +56,80 @@ let
   ];
   withOff = names: allTrue // lib.genAttrs names (_: false);
 
+  # RemoveMacAI v1.6.0 data that the catalog mirrors.
+  upstreamFeatures = [
+    "chatgpt"
+    "genmoji"
+    "image-playground"
+    "inline-predictions"
+    "mail"
+    "messages-summaries"
+    "notes-summaries"
+    "notification-summaries"
+    "photos-clean-up"
+    "safari-summaries"
+    "siri"
+    "spatial-photos"
+    "writing-tools"
+    "xcode-completion"
+  ];
+  upstreamModelSets = {
+    foundation = "com.apple.MobileAsset.UAF.FM.GenerativeModels";
+    visual = "com.apple.MobileAsset.UAF.FM.Visual";
+    spatial = "com.apple.MobileAsset.UAF.Photos.SpatialPhotosRelive";
+    cleanup = "com.apple.MobileAsset.UAF.Photos.MagicCleanup";
+    code = "com.apple.MobileAsset.UAF.FM.CodeLM";
+  };
+  upstreamPrivacyModes = {
+    analytics = "recommended";
+    personalized-ads = "recommended";
+    siri-data-sharing = "recommended";
+    search-data-sharing = "recommended";
+    spotlight-web-results = "recommended";
+    lookup-suggestions = "recommended";
+    safari-suggestions = "privacy";
+    game-center = "privacy";
+    network-ds-store-files = "recommended";
+    icloud-default-save = null;
+  };
+  upstreamMdmOnlyKeys = [
+    "allowedExternalIntelligenceWorkspaceIDs"
+    "allowRosettaUsageAwareness"
+    "allowSafariHistoryClearing"
+    "allowSafariPrivateBrowsing"
+    "forceBypassScreenCaptureAlert"
+  ];
+
+  # Values of `key` in the plist text under the given tag, e.g. "string".
+  valuesOf =
+    tag: key: text:
+    map (part: builtins.head (builtins.match "[[:space:]]*<${tag}>([^<]*)</${tag}>.*" part)) (
+      lib.tail (lib.splitString "<key>${key}</key>" text)
+    );
+  valueOf =
+    tag: key: text:
+    let
+      values = valuesOf tag key text;
+    in
+    if values == [ ] then null else builtins.head values;
+  hasPair =
+    tag: key: value: text:
+    valuesOf tag key text == [ value ];
+
+  # Model download block.
+  blockUrl = "https://updates.cdn-apple.com/macos-ai-purge-blocked/";
+  overrideKey = set: "DownloadServerBaseURLOverride-${catalog.modelSets.${set}}";
+  # Block URL forced per model set, null when the set is not blocked.
+  blockUrls =
+    settings:
+    lib.mapAttrs (s: _: valueOf "string" (overrideKey s) (profileOf settings)) catalog.modelSets;
+  allBlocked = lib.genAttrs (lib.attrNames catalog.modelSets) (_: blockUrl);
+  allFeaturesOn = {
+    aiFeatures = lib.genAttrs upstreamFeatures (_: true);
+  };
+  uuids = valuesOf "string" "PayloadUUID" (profileOf { });
+  markerHash = valueOf "string" "profileHash";
+
   failures = lib.runTests {
     testModeAppleEqualsNull = {
       expr = (cfgOf { mode = "apple"; }).privacySettings;
@@ -205,6 +279,82 @@ let
       expected = lib.genAttrs (lib.attrNames catalog.modelSets) (_: false);
     };
 
+    # Model download block: a missing folder on Apple's download server.
+    testBlockUrlIsForcedInMobileAssetDomain = {
+      expr = {
+        domain = hasKey "com.apple.MobileAsset" (profileOf { });
+        urls = blockUrls { };
+      };
+      expected = {
+        domain = true;
+        urls = allBlocked;
+      };
+    };
+    testBlockUrlIsOnApplesServerWithTrailingSlash = {
+      expr = lib.all (u: builtins.match "https://updates\\.cdn-apple\\.com/.+/" u != null) (
+        lib.attrValues (blockUrls { })
+      );
+      expected = true;
+    };
+    testProfileHasNoLoopbackHost = {
+      expr = map (host: lib.hasInfix host (profileOf { })) [
+        "127.0.0.1"
+        "localhost"
+      ];
+      expected = [
+        false
+        false
+      ];
+    };
+    testEnabledFeatureUnblocksOnlyItsSets = {
+      expr = blockUrls { aiFeatures.writing-tools = true; };
+      expected = allBlocked // {
+        foundation = null;
+      };
+    };
+    testFeatureWithoutModelSetKeepsAllSetsBlocked = {
+      expr = blockUrls { aiFeatures.chatgpt = true; };
+      expected = allBlocked;
+    };
+    testSingleUserSetFreedByItsFeature = {
+      expr = blockUrls { aiFeatures.xcode-completion = true; };
+      expected = allBlocked // {
+        code = null;
+      };
+    };
+    testNoModelBlockWhenBlockingIsDisabled = {
+      expr =
+        map
+          (
+            infix:
+            lib.hasInfix infix (profileOf {
+              blockModelDownloads = false;
+            })
+          )
+          [
+            "DownloadServerBaseURLOverride-"
+            "com.apple.MobileAsset"
+          ];
+      expected = [
+        false
+        false
+      ];
+    };
+    testNoModelBlockWithEveryFeatureEnabled = {
+      expr = map (infix: lib.hasInfix infix (profileOf allFeaturesOn)) [
+        "DownloadServerBaseURLOverride-"
+        "com.apple.MobileAsset"
+      ];
+      expected = [
+        false
+        false
+      ];
+    };
+    testModelBlockStaysOutOfUserDefaults = {
+      expr = defaultsOf { } ? "com.apple.MobileAsset";
+      expected = false;
+    };
+
     # Version gating (helper used by the module), with a dummy 27-only entry.
     testVersionGateHidesNewerEntries = {
       expr = lib.attrNames (
@@ -226,6 +376,92 @@ let
         "new"
         "old"
       ];
+    };
+
+    # Catalog parity with RemoveMacAI v1.6.0.
+    testModelSetsMatchUpstream = {
+      expr = catalog.modelSets;
+      expected = upstreamModelSets;
+    };
+    testFeaturesMatchUpstream = {
+      expr = lib.attrNames catalog.features;
+      expected = upstreamFeatures;
+    };
+    testFeatureVersionGatesMatchUpstream = {
+      expr = {
+        gated = lib.attrNames (lib.filterAttrs (_: f: (f.since or 15) != 15) catalog.features);
+        on26 = lib.attrNames (helpers.available 26 catalog.features);
+      };
+      expected = {
+        gated = [ "spatial-photos" ];
+        on26 = upstreamFeatures;
+      };
+    };
+    testPrivacyModesMatchUpstream = {
+      expr = lib.mapAttrs (_: p: p.mode or null) catalog.privacy;
+      expected = upstreamPrivacyModes;
+    };
+    testPrivacyPresetsMatchUpstream = {
+      expr =
+        map
+          (
+            m:
+            lib.sort builtins.lessThan (
+              lib.attrNames (lib.filterAttrs (_: on: !on) (cfgOf { mode = m; }).privacySettings)
+            )
+          )
+          [
+            "recommended"
+            "privacy"
+          ];
+      expected = [
+        (lib.sort builtins.lessThan recommendedOff)
+        (lib.sort builtins.lessThan (
+          recommendedOff
+          ++ [
+            "safari-suggestions"
+            "game-center"
+          ]
+        ))
+      ];
+    };
+    testMdmOnlyKeysMatchUpstream = {
+      expr = catalog.mdmOnlyKeys;
+      expected = upstreamMdmOnlyKeys;
+    };
+    testKnowledgeGraphNotPorted = {
+      expr = {
+        rejected = rejected { privacySettings.knowledge-graph = false; };
+        inCatalog = lib.elem "knowledge-graph" (lib.attrNames catalog.privacy);
+      };
+      expected = {
+        rejected = true;
+        inCatalog = false;
+      };
+    };
+    testFeatureAndPrivacyIdsAreDisjoint = {
+      expr = lib.intersectLists (lib.attrNames catalog.features) (lib.attrNames catalog.privacy);
+      expected = [ ];
+    };
+    testNoCatalogRestrictionKeyIsMdmOnly = {
+      expr = lib.intersectLists catalog.mdmOnlyKeys (
+        lib.concatMap (e: e.restrictions or [ ]) (
+          lib.attrValues catalog.features ++ lib.attrValues catalog.privacy
+        )
+      );
+      expected = [ ];
+    };
+    testEveryModelSetIsUsedByAFeature = {
+      expr = lib.filter (
+        s: !lib.any (f: lib.elem s (f.modelSets or [ ])) (lib.attrValues catalog.features)
+      ) (lib.attrNames catalog.modelSets);
+      expected = [ ];
+    };
+    testFeatureModelSetsExist = {
+      expr = lib.filter (s: !catalog.modelSets ? ${s}) (
+        lib.concatMap (f: f.modelSets or [ ]) (lib.attrValues catalog.features)
+      );
+      expected = [ ];
     };
 
     # Leftover profiles are reported, also when the module is disabled.
@@ -253,6 +489,90 @@ let
         in
         hm.config.home.file ? ${profilePath};
       expected = false;
+    };
+
+    # Profile structure (upstream SelfTest.swift).
+    testPayloadUuidsAreUnique = {
+      expr = {
+        unique = lib.unique uuids == uuids;
+        enough = builtins.length uuids >= 3;
+      };
+      expected = {
+        unique = true;
+        enough = true;
+      };
+    };
+    testPayloadUuidsAreV5Style = {
+      expr = lib.all (
+        u: builtins.match "[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-8[0-9A-F]{3}-[0-9A-F]{12}" u != null
+      ) uuids;
+      expected = true;
+    };
+    testProfileIsAConfigurationProfile = {
+      expr = lib.last (valuesOf "string" "PayloadType" (profileOf { }));
+      expected = "Configuration";
+    };
+    testProfileHasSystemScope = {
+      expr = hasPair "string" "PayloadScope" "System" (profileOf { });
+      expected = true;
+    };
+    testProfileIsRemovable = {
+      expr =
+        builtins.match ".*<key>PayloadRemovalDisallowed</key>[[:space:]]*<false/>.*" (profileOf { })
+        != null;
+      expected = true;
+    };
+    testMarkerCarriesProfileHash = {
+      expr = builtins.match "[0-9a-f]{64}" (markerHash (profileOf { })) != null;
+      expected = true;
+    };
+    testMarkerCarriesMacosVersion = {
+      expr = hasPair "integer" "macosVersion" "26" (profileOf { });
+      expected = true;
+    };
+    testMarkerFollowsMacosVersion = {
+      expr = valuesOf "integer" "macosVersion" (profileOf {
+        macosVersion = 27;
+      });
+      expected = [ "27" ];
+    };
+    testDescriptionNamesMacosVersion = {
+      expr =
+        map
+          (
+            v:
+            lib.hasInfix "macOS ${v}" (profileOf {
+              macosVersion = lib.toInt v;
+            })
+          )
+          [
+            "26"
+            "27"
+          ];
+      expected = [
+        true
+        true
+      ];
+    };
+
+    # Activation compares the marker hash; a changed hash asks for re-approval.
+    testActivationCarriesProfileHash = {
+      expr = lib.hasInfix (markerHash (profileOf { })) (activationOf (eval { }));
+      expected = true;
+    };
+    testActivationHasNoBlockUrl = {
+      expr = lib.hasInfix blockUrl (activationOf (eval { }));
+      expected = false;
+    };
+    testProfileHashCoversSettingsAndMacosVersion = {
+      expr = map (s: markerHash (profileOf s) != markerHash (profileOf { })) [
+        { aiFeatures.writing-tools = true; }
+        { macosVersion = 27; }
+      ];
+      expected = [
+        true
+        true
+      ];
     };
 
     # Reverse-DNS identifiers only.

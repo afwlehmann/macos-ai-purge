@@ -2,7 +2,7 @@
 
 <img src="docs/logo.svg" alt="" width="400">
 
-A Home Manager module that turns off Apple Intelligence and related privacy-relevant data sharing on macOS 26 (Tahoe) and macOS 27. It is a declarative port of the Apple Intelligence and privacy parts of [RemoveMacAI](https://github.com/omlahore/RemoveMacAI) 1.2.0-beta.1.
+A Home Manager module that turns off Apple Intelligence and related privacy-relevant data sharing on macOS 26 (Tahoe) and macOS 27. It is a declarative port of the Apple Intelligence and privacy parts of [RemoveMacAI](https://github.com/omlahore/RemoveMacAI) 1.6.0.
 
 ## Source
 
@@ -13,7 +13,7 @@ The feature catalog, profile layout, model download block and privacy items are 
 - **Configuration profile.** It generates `~/Library/Application Support/macos-ai-purge/macos-ai-purge.mobileconfig`, which contains:
   - Apple Intelligence restrictions (`com.apple.applicationaccess`),
   - forced managed preferences,
-  - a model download block that points `DownloadServerBaseURLOverride-<assetType>` at a closed local port,
+  - a model download block that points `DownloadServerBaseURLOverride-<assetType>` at a folder that doesn't exist on Apple's own download server, so a download fails at once instead of being retried for hours,
   - the locked (profile-only) privacy items.
 - **User defaults.** It writes the two non-locked privacy items (`network-ds-store-files`, `icloud-default-save`) and, when at least one Apple Intelligence feature is off, the user-level opt-out `com.apple.CloudSubscriptionFeatures.optIn auto_opt_in = false` via `targets.darwin.defaults`.
 - **Activation checks.** On activation it:
@@ -81,7 +81,8 @@ programs.macosAiPurge = {
     icloud-default-save = true; # saving new documents to iCloud by default; privacy: true
   };
 
-  # Point AI model downloads at a closed local port: true/false for all sets, or one bool per set
+  # Block AI model downloads by pointing them at a folder that doesn't exist on Apple's download
+  # server, so a download fails at once: true/false for all sets, or one bool per set
   # (per-set values override a bool set elsewhere):
   # { foundation = true; # base language models (Siri, Writing Tools, summaries, …)
   #   visual = true;     # image models (Genmoji, Image Playground)
@@ -127,6 +128,10 @@ Options are resolved in this order. A later step can't override an earlier one.
 5. **Your own `targets.darwin.defaults`** override this module's user defaults, because the module sets them with `mkDefault`. They have no effect on keys forced by the profile.
 
 On `home-manager switch`, activation detects a missing or outdated profile and opens it together with **System Settings → General → Device Management**, where you approve it. macOS doesn't allow approving a profile without user interaction, so that click stays manual. Set `profile.autoOpen = false` to get only a warning with the `open` command instead.
+
+### Upgrading from the Local-Port Block
+
+Earlier versions pointed the model download block at a closed local port. macOS kept retrying that port for hours, which delayed macOS software updates (RemoveMacAI [#109](https://github.com/omlahore/RemoveMacAI/issues/109)), so the block now targets a folder that doesn't exist on Apple's own download server instead. If any model set is blocked (the default), the profile's content hash changes: the next `home-manager switch` reports the installed profile as outdated and opens the regenerated profile for approval again, as with any outdated profile (`profile.autoOpen` applies). The new block takes effect only after you approve the updated profile.
 
 ## Removing the Profile
 
@@ -178,4 +183,5 @@ All other profile keys (`com.apple.applicationaccess` restrictions, `com.apple.a
 
 - **RemoveMacAI's general macOS tweaks.** Finder, Dock, typing and window tweaks (e.g. `click-to-desktop`, `path-bar`, `dock-recents`), the service restrictions `iphone-mirroring`, `music-classic` and `book-store`, and the imperative ones (`media-keys`, `music-launches`, `dock-apple-apps`, `show-library`, background items). They aren't related to AI or privacy; set them with `targets.darwin.defaults` or nix-darwin's `system.defaults`.
 - **Deleting models already on disk.** RemoveMacAI does this through a private XPC call (`ResetAssetSets`). The download block only prevents re-downloads.
+- **RemoveMacAI's `knowledge-graph` tweak (macOS 27).** It stops macOS building its personal knowledge graph by switching off the personal views and emptying the databases. This can't be expressed as a configuration profile or a user default: it edits the SQLite databases under `~/Library/IntelligencePlatform` directly (and touches data under `~/Library/Biome`), stops and restarts system services, and needs Full Disk Access. It is an imperative, destructive one-off operation on live databases, so it isn't idempotent and can't be expressed declaratively under Home Manager. Use RemoveMacAI itself for that tweak.
 - **Undo.** `targets.darwin.defaults` never deletes keys, so switching a user-default privacy item back to `true` leaves the last written value in place. Removing the profile in System Settings undoes everything the profile set.
