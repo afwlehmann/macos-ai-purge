@@ -78,7 +78,11 @@ let
   );
 
   # Profile contents.
-  blockUrl = "https://127.0.0.1:9/macos-ai-purge-blocked/";
+  # A folder that doesn't exist on Apple's own download server, so a download
+  # fails instead of refilling the disk. macOS gives up at once when a server
+  # refuses a file, but retries a closed local port for hours, which stalls
+  # macOS software updates (RemoveMacAI #109; Profile.swift).
+  blockUrl = "https://updates.cdn-apple.com/macos-ai-purge-blocked/";
   restrictions = unique (concatMap (e: e.restrictions) (lib.attrValues featuresOff ++ tweakList));
   forced = mergeAll (
     map (e: e.forced) (lib.attrValues featuresOff ++ tweakList)
@@ -94,7 +98,7 @@ let
   );
 
   id = cfg.profile.identifier;
-  # Deterministic v5-style UUID from the payload identifier (Profile.swift:99-105).
+  # Deterministic v5-style UUID from the payload identifier (Profile.swift, `uuid`).
   uuid =
     name:
     let
@@ -245,7 +249,7 @@ in
       example = {
         spatial = false;
       };
-      description = "Point model downloads at a closed local port for every model set whose features are all off. A bool applies to all sets; an attrset sets them individually (${lib.concatStringsSep ", " (attrNames catalog.modelSets)}), and explicit per-set values override a bool.";
+      description = "Point model downloads at a folder that doesn't exist on Apple's download server for every model set whose features are all off. A bool applies to all sets; an attrset sets them individually (${lib.concatStringsSep ", " (attrNames catalog.modelSets)}), and explicit per-set values override a bool.";
     };
 
     profile = {

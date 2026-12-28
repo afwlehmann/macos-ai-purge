@@ -1,8 +1,9 @@
-# Data ported from RemoveMacAI 1.2.0-beta.1 (Sources/removemacai/Catalog.swift,
-# Tweaks.swift). `since` is the minimum macOS major version; everything that
-# RemoveMacAI gates on 15.x collapses to 15 because this module targets 26+.
+# Data ported from RemoveMacAI 1.2.0-beta.1 and checked against RemoveMacAI
+# 1.6.0 (Sources/removemacai/Catalog.swift, Tweaks.swift at tag v1.6.0).
+# `since` is the minimum macOS major version; everything that RemoveMacAI
+# gates on 15.x collapses to 15 because this module targets 26+.
 {
-  # Model set name -> MobileAsset asset type (Catalog.swift:43-57).
+  # Model set name -> MobileAsset asset type (Catalog.swift, `modelSets`).
   modelSets = {
     foundation = "com.apple.MobileAsset.UAF.FM.GenerativeModels";
     visual = "com.apple.MobileAsset.UAF.FM.Visual";
@@ -11,7 +12,7 @@
     code = "com.apple.MobileAsset.UAF.FM.CodeLM";
   };
 
-  # Apple Intelligence features (Catalog.swift:59-123); each entry holds the
+  # Apple Intelligence features (Catalog.swift, `features`); each entry holds the
   # changes that turn the feature off. All switches are
   # profile-only: `restrictions` go to com.apple.applicationaccess (= false),
   # `forced` to com.apple.ManagedClient.preferences.
@@ -87,7 +88,7 @@
     xcode-completion.modelSets = [ "code" ];
   };
 
-  # Privacy-relevant macOS behaviours (Tweaks.swift:149-356), named after the
+  # Privacy-relevant macOS behaviours (Tweaks.swift, `Tweaks.all`), named after the
   # behaviour itself; each entry holds the changes that turn it off.
   # `restrictions`/`forced` are profile-only, `prefs` are plain user defaults.
   # `mode` is the smallest mode (RemoveMacAI preset) that turns it off
@@ -95,7 +96,10 @@
   # search-data-sharing = improve-search, spotlight-web-results = spotlight-web,
   # network-ds-store-files = network-ds-store, icloud-default-save = save-locally.
   # RemoveMacAI's cosmetic tweaks (Finder, Dock, typing, windows) and its
-  # service restrictions (iPhone Mirroring, Music, Book Store) are out of scope.
+  # service restrictions (iPhone Mirroring, Music, Book Store) are out of scope,
+  # as is the `knowledge-graph` tweak (macOS 27), which edits the SQLite
+  # databases under ~/Library/IntelligencePlatform directly instead of using the
+  # profile or user defaults.
   privacy = {
     analytics = {
       restrictions = [ "allowDiagnosticSubmission" ];
@@ -140,7 +144,7 @@
   };
 
   # Restriction keys that are MDM-only; macOS rejects the whole profile when a
-  # user-approved profile contains them (SelfTest.swift:279-288).
+  # user-approved profile contains them (SelfTest.swift).
   mdmOnlyKeys = [
     "allowedExternalIntelligenceWorkspaceIDs"
     "allowRosettaUsageAwareness"
